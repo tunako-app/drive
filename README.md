@@ -8,7 +8,7 @@
 **File storage, sharing and archiving.** Tunako Drive is one of the twelve apps of [Tunako](https://tunako-app.github.io/landing/), a suite of business apps with one account, one look, and links between the apps instead of copies, made by the team behind [Invoicerr](https://invoicerr.app).
 
 > [!NOTE]
-> Tunako Drive is in design. There is no code to run yet, and nothing here is a promise of a date.
+> Tunako Drive is planned. There is no code to run yet, and nothing here is a promise of a date.
 
 ## What it will do
 
