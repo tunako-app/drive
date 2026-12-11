@@ -1,0 +1,31 @@
+# Development object store for Drive: SeaweedFS with its S3 gateway on 127.0.0.1:5133.
+# The key and the S3 credentials come from .env.dev and dev/s3.generated.json, both made (random, gitignored)
+# by `npm run dev:env`: nothing secret is committed. Start with `--env-file .env.dev` (or keep the values in .env). TODO(platform): SeaweedFS
+# should move to the shared stack (platform/stack/compose.yaml) once the platform owns an object store.
+name: tunako-drive-dev
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.port=5133
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -master.volumeSizeLimitMB=256
+      - -volume.max=0
+    environment:
+      # Key-encryption key for server-side encryption at rest (SSE-S3, `x-amz-server-side-encryption: AES256`).
+      WEED_S3_SSE_KEK: ${WEED_S3_SSE_KEK:?run "npm run dev:env" first (creates .env.dev), then docker compose --env-file .env.dev -f compose.dev.yaml up -d}
+    volumes:
+      - ./dev/s3.generated.json:/etc/seaweedfs/s3.json:ro
+      - seaweed-data:/data
+    ports:
+      - "127.0.0.1:5133:5133"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+volumes:
+  seaweed-data:

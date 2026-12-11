@@ -8,15 +8,76 @@
 **File storage, sharing and archiving.** Tunako Drive is one of the sixteen apps of [Tunako](https://tunako-app.github.io/landing/), a suite of business apps with one account, one look, and links between the apps instead of copies, made by the team behind [Invoicerr](https://invoicerr.app).
 
 > [!NOTE]
-> Tunako Drive is planned. There is no code to run yet, and nothing here is a promise of a date.
+> Tunako Drive is in development: the first version below runs, but nothing here is a promise of a date.
 
-## What it will do
+## What works now
 
-- Folders per person and per team
-- Share links, inside and outside the company
-- An archive with text recognition (OCR) for scanned documents
+Everything below is built and covered by integration tests against the real PostgreSQL, NATS, OpenFGA and an S3-compatible store.
 
-It is meant to replace: OneDrive, SharePoint, Google Drive.
+- **Spaces.** Personal (one per account, with a welcome folder copied from a template folder), team (one per People team), company, and HR (one folder per employee). They are made from events: `id.user.created`, `id.team.created`, `people.employee.joined`. Drive reports `drive.lifecycle.reported` with the URNs it made.
+- **Folders and files of any type**, copy, move, rename, favourites, tags, recents, activity, archive (read only).
+- **Uploads.** Up to 100 MB in one multipart call; any size up to the limit (500 GB by default, adjustable) as resumable chunked uploads (`/api/uploads`). Bytes are streamed to the object store, never held whole. Downloads stream too (byte ranges supported); a folder downloads as a streamed ZIP.
+- **Versions** (100 and 30 days by default, adjustable, named versions do not expire by age), **trash** (30 days, adjustable), restore, `.deleted` events when something goes for good.
+- **Sharing.** Users and teams, roles reader / editor / owner, inheritance through folders (OpenFGA model of the platform), access requests answered from the To do list (`GET /api/todo`), external links with expiry and optional password, deposit links, external-sharing policy (allowed / approval / forbidden, per folder or for the organization).
+- **Search** by name, text and the text OCR read from scans, accent-insensitive, rights checked on every hit.
+- **OCR** in a background job: Invoicerr's OCR engine over HTTP (`OCR_URL`, reads PDFs) or the `tesseract` binary (images).
+- **Antivirus.** Files are scanned through ClamAV (`CLAMD_HOST`); an infected file is quarantined (blocked, `drive.file.quarantined`) until an admin releases it. **Without clamd configured every file is marked `skipped`**: there is nothing to scan with.
+- **Emergency restore.** Each backup run writes a metadata snapshot next to the data and reports to Home. Restoring brings items back with their id, versions, owner and shares (see [Backups](#backups)).
+- **Admin.** Settings (limits, retention, forbidden extensions, external sharing, antivirus, optional quotas and alert threshold), usage per person and team, quarantine, links waiting for approval, backups.
+- **Cards** for `drive:file` and `drive:folder` (`GET /api/refs/describe`), `GET /api/todo`.
+- **UI** (French, following the validated mockups): folder tree, list and thumbnails, file view with preview, details, versions, activity, links and discussion, Share window, trash, search with OCR hits, upload progress, admin, a mobile layout. The desktop sync client is a later piece: its status panel is shown as a preview and talks to nothing yet.
+
+Not built yet (V2 or later in the spec): retention rules and legal hold, classification, audit log screen, SharePoint migration, duplicate detection, folder templates, AI features, desktop sync client.
+
+## Run it locally
+
+Needs Node 22.22+ (or 24), Docker, and a checkout of [tunako-app/platform](https://github.com/tunako-app/platform) next to this one (`../platform`, built: `npm ci && npm run build`).
+
+```sh
+# 1. the shared services (PostgreSQL :5132, NATS :5122, OpenFGA :5180, Meilisearch :5177)
+(cd ../platform && npm run stack:services && npm run seed)
+
+# 2. the object store (run `npm run dev:env` once first, see below): SeaweedFS with its S3 gateway on :5133, encrypted at rest (SSE-S3)
+docker compose --env-file .env.dev -f compose.dev.yaml up -d --wait
+
+# 3. Drive
+npm install --install-links   # copies the local @tunako/* packages instead of linking them (one copy of NestJS)
+npm run build
+npm start                     # http://localhost:5103 (API under /api, SPA at /)
+npm test                      # integration tests against the services above
+```
+
+While developing the SPA: `npm run dev:web` (Vite on :5173, proxying `/api` to :5103). Sign-in goes through Tunako ID (`http://localhost:5100`); the tests sign their own tokens with a local JWKS and publish synthetic events, so they need neither ID nor People.
+
+OCR of images needs `tesseract` (`apt install tesseract-ocr tesseract-ocr-fra`); the tests skip nothing, so install it to run them.
+
+## Environment variables
+
+The kit's own variables apply (`DATABASE_URL`, `NATS_URL`, `OPENFGA_URL`, `OIDC_ISSUER`, `OIDC_JWKS_URL`, `TUNAKO_ORG`, `TUNAKO_APPS`, `HOST`, `PORT`, `OUTBOX_RELAY`...). Drive adds:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `S3_ENDPOINT` | `http://127.0.0.1:5133` | S3-compatible store |
+| `S3_BUCKET` | `tunako-drive` | Bucket, created with versioning on at boot |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | none (required) | Locally `npm run dev:env` creates them in `.env.dev`. Set your own in production |
+| `S3_REGION` | `us-east-1` | |
+| `OCR_URL` | none | Invoicerr's OCR engine (`POST {url}/ocr`, bytes in, text out). Reads PDFs and images |
+| `TESSERACT_BIN`, `OCR_LANGS` | `tesseract`, `fra+eng` | Local Tesseract for images when there is no `OCR_URL` |
+| `CLAMD_HOST`, `CLAMD_PORT` | none, `3310` | ClamAV. Unset: files are `skipped`. Raise clamd's `StreamMaxLength` for big files |
+| `JOBS_POLL_MS` | `500` | Background job polling |
+| `MAINTENANCE_SECONDS` | `300` | Retention run (trash, versions, stale uploads). `0` = never |
+| `BACKUP_EVERY_HOURS` | `24` | Backup run. `0` = never |
+| `DRIVE_BACKGROUND` | on | `off` stops the job worker and the timers in this process |
+
+## Storage and encryption
+
+File bytes live in an S3-compatible store (SeaweedFS in development; the AWS SDK v3 speaks to any S3). Every write asks for server-side encryption (`ServerSideEncryption: AES256`, SSE-S3). Encryption at rest is one key per store, not end to end, so preview, OCR and search keep working. Nothing secret is committed. `npm run dev:env` creates `.env.dev` once (gitignored) with a random SSE key and random S3 credentials, and writes SeaweedFS's `dev/s3.generated.json` from them (`dev/s3.example.json` shows the shape). Compose, `npm start` and the tests read the same values. Production generates its own and keeps them out of the repository.
+
+> SeaweedFS lives in this repository's `compose.dev.yaml` for now. It should move to the platform stack (`platform/stack/compose.yaml`) once the platform owns an object store.
+
+## Backups
+
+The backup source is two things together. The **bytes**: the bucket is versioned and Drive never overwrites a key, so a key Drive deletes (emptied trash, pruned version) stays readable as a noncurrent S3 version. The **metadata**: every run writes a JSON snapshot of the tree, versions and shares to `backups/<id>.json` in the same bucket and reports `drive.backup.reported`. Keep noncurrent versions at least as long as the oldest backup you want to restore from (an S3 lifecycle rule on the bucket, outside Drive). `POST /api/backups/{id}/restore` copies the bytes back from the recorded S3 version ids and recreates the rows with the same id when it is free (a new one otherwise), the original owner and the direct shares. It never overwrites.
 
 ## How it fits in the suite
 
@@ -53,4 +114,4 @@ The drawer pulls out. Every Tunako app cuts the same rounded plane along the sam
 
 ## Licence
 
-No licence has been chosen for this repository yet. The Tunako name and logos are not licensed for reuse.
+[AGPL-3.0](LICENSE). The Tunako name and logos are not licensed for reuse.
