@@ -1,6 +1,8 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
-  "vcs": { "enabled": false },
+  "vcs": {
+    "enabled": false
+  },
   "files": {
     "includes": [
       "**",
@@ -10,21 +12,44 @@
       "!**/*.svg",
       "!**/*.md",
       "!**/LICENSE",
-      "!dev"
+      "!dev",
+      "!!platform"
     ]
   },
-  "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 110 },
-  "assist": { "actions": { "source": { "organizeImports": "on" } } },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 110
+  },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
   "javascript": {
-    "parser": { "unsafeParameterDecoratorsEnabled": true },
-    "formatter": { "quoteStyle": "single", "jsxQuoteStyle": "double", "semicolons": "always" }
+    "parser": {
+      "unsafeParameterDecoratorsEnabled": true
+    },
+    "formatter": {
+      "quoteStyle": "single",
+      "jsxQuoteStyle": "double",
+      "semicolons": "always"
+    }
   },
   "linter": {
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "style": { "useImportType": "off", "noDescendingSpecificity": "off" },
-      "correctness": { "noUnusedImports": "error" }
+      "style": {
+        "useImportType": "off",
+        "noDescendingSpecificity": "off"
+      },
+      "correctness": {
+        "noUnusedImports": "error"
+      }
     }
   }
 }
