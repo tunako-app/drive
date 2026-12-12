@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "drive",
+      "credentials": [{ "accessKey": "CHANGE_ME", "secretKey": "CHANGE_ME" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
