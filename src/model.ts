@@ -50,7 +50,7 @@ export interface VersionRow {
   created_at: Date;
 }
 
-export type Role = 'reader' | 'editor' | 'owner';
+export type Role = 'reader' | 'commenter' | 'editor' | 'owner';
 export type ItemKind = 'file' | 'folder';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -120,3 +120,28 @@ export const isOcrMime = (mime: string) => mime.startsWith('image/') || mime ===
 
 /** A file name safe to put in a header and in a ZIP entry. */
 export const safeName = (name: string) => name.replace(/[\\/"]/g, '_').replace(/\p{Cc}/gu, '_');
+
+export interface FileLockRow {
+  id: string;
+  file_id: string;
+  version: number;
+  holder_urn: string;
+  reason: 'signature-pending' | 'signed-evidence';
+  read_only: boolean;
+  sha256: string | null;
+  created_by: string;
+  holder_account: string;
+  created_at: Date;
+}
+
+export const lockDto = (l: FileLockRow) => ({
+  id: l.id,
+  fileId: l.file_id,
+  version: l.version,
+  holderUrn: l.holder_urn,
+  reason: l.reason,
+  readOnly: l.read_only,
+  sha256: l.sha256,
+  createdAt: l.created_at.toISOString(),
+  createdBy: l.created_by,
+});

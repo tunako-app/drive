@@ -4,7 +4,7 @@ import { type AuthUser, Db, Outbox } from '@tunako/nest';
 import type { PoolClient } from 'pg';
 import { Items } from './items';
 import { Jobs } from './jobs';
-import { type FileRow, type FolderRow, UUID, type VersionRow } from './model';
+import { type FileRow, type FolderRow, type Role, UUID, type VersionRow } from './model';
 import { ownerTuple, parentTuple, shareTuple } from './rights';
 import { Storage } from './storage';
 
@@ -18,7 +18,7 @@ interface Snapshot {
     item_kind: 'file' | 'folder';
     subject_kind: 'user' | 'team';
     subject_id: string;
-    role: 'reader' | 'editor' | 'owner';
+    role: Role;
   }>;
 }
 

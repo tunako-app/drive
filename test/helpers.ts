@@ -119,16 +119,19 @@ export async function startDrive(config: Partial<DriveConfig> = {}) {
   const pool = new pg.Pool({ connectionString: cfg.databaseUrl, max: 2 });
   const tokens = new Map<string, string>();
 
+  const sign = (userId: string, claims: Record<string, unknown> = {}) =>
+    new SignJWT({ name: userId, org: 'acme', ...claims })
+      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+      .setIssuer(cfg.oidcIssuer)
+      .setAudience(cfg.oidcResource)
+      .setSubject(userId)
+      .setExpirationTime('30m')
+      .sign(privateKey);
+
   const token = async (userId: string) => {
     let t = tokens.get(userId);
     if (!t) {
-      t = await new SignJWT({ name: userId, org: 'acme' })
-        .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
-        .setIssuer(cfg.oidcIssuer)
-        .setAudience(cfg.oidcResource)
-        .setSubject(userId)
-        .setExpirationTime('30m')
-        .sign(privateKey);
+      t = await sign(userId);
       tokens.set(userId, t);
     }
     return t;
@@ -181,7 +184,12 @@ export async function startDrive(config: Partial<DriveConfig> = {}) {
     outbox,
     jobs: app.get(Jobs),
     lifecycle: app.get(Lifecycle),
-    get: <T = unknown>(u: string | null, p: string) => call<T>(u, 'GET', p),
+    /** From now on `userId` signs in with a token of this kind and these app roles (an ID service account: `service`). */
+    async signInAs(userId: string, claims: { kind?: string; app_roles?: string[] }) {
+      tokens.set(userId, await sign(userId, claims));
+    },
+    get: <T = unknown>(u: string | null, p: string, headers: Record<string, string> = {}) =>
+      call<T>(u, 'GET', p, undefined, headers),
     post: <T = unknown>(u: string | null, p: string, b?: unknown) => call<T>(u, 'POST', p, b ?? {}),
     put: <T = unknown>(u: string | null, p: string, b?: unknown) => call<T>(u, 'PUT', p, b ?? {}),
     patch: <T = unknown>(u: string | null, p: string, b?: unknown) => call<T>(u, 'PATCH', p, b ?? {}),

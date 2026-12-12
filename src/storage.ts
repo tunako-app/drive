@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import {
   AbortMultipartUploadCommand,
@@ -111,6 +112,14 @@ export class Storage implements OnModuleInit {
       length: out.ContentLength ?? 0,
       contentRange: out.ContentRange,
     };
+  }
+
+  /** Hex SHA-256 of a whole object, streamed. */
+  async sha256(key: string): Promise<string> {
+    const { body } = await this.get(key);
+    const hash = createHash('sha256');
+    for await (const chunk of body) hash.update(chunk as Buffer);
+    return hash.digest('hex');
   }
 
   /** The first `bytes` bytes of an object (a ranged read), for text indexing and type sniffing. */

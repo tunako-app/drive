@@ -9,14 +9,18 @@ import {
 } from '@nestjs/common';
 import { type AuthUser, Db, Outbox, TUNAKO_CONFIG, type TunakoConfig } from '@tunako/nest';
 import type { PoolClient } from 'pg';
+import { viaStore } from './act-as';
 import { Jobs } from './jobs';
 import {
   type Decor,
+  type FileLockRow,
   type FileRow,
   type FolderRow,
   fileDto,
   folderDto,
   type ItemKind,
+  lockDto,
+  type Role,
   UUID,
   urnOf,
 } from './model';
@@ -150,11 +154,13 @@ export class Items {
   // ---- activity ----
 
   async log(c: PoolClient, itemId: string, actorId: string | null, action: string, detail: object = {}) {
+    // A service account acting for a person (X-Tunako-Act-As): the person is the actor, the service is `via`.
+    const via = viaStore.getStore()?.via;
     await c.query('INSERT INTO activity (item_id, actor_id, action, detail) VALUES ($1, $2, $3, $4)', [
       itemId,
       actorId,
       action,
-      JSON.stringify(detail),
+      JSON.stringify(via ? { ...detail, via } : detail),
     ]);
   }
 
@@ -466,12 +472,29 @@ export class Items {
     return (await c.query<{ id: string }>(`${SUBTREE} SELECT id FROM d`, [id])).rows.map((r) => r.id);
   }
 
-  async trash(u: AuthUser, kind: ItemKind, id: string) {
+  /** The locks on a file, or on every file under a folder, newest first. */
+  async locksUnder(kind: ItemKind, id: string): Promise<FileLockRow[]> {
+    const { rows } = await this.db.query<FileLockRow>(
+      `${SUBTREE} SELECT l.* FROM file_locks l JOIN files f ON f.id = l.file_id
+       WHERE ($2 = 'file' AND f.id = $1) OR ($2 = 'folder' AND f.folder_id IN (SELECT id FROM d))
+       ORDER BY l.created_at DESC, l.id`,
+      [id, kind],
+    );
+    return rows;
+  }
+
+  async trash(u: AuthUser, kind: ItemKind, id: string, confirmLocked = false) {
     const row = kind === 'file' ? await this.file(id) : await this.folder(id);
     if (kind === 'folder' && (row as FolderRow).parent_id === null)
       throw new BadRequestException('a space cannot be deleted');
     await this.rights.require(u, 'owner', kind, id);
     await this.assertWritable(kind === 'file' ? (row as FileRow).folder_id : (row as FolderRow).id);
+    // A signed document is not trashed by mistake (C-118). A folder goes to the trash whatever it holds
+    // (restore undoes it); it is the final erasure that never touches a lock.
+    if (kind === 'file' && !confirmLocked) {
+      const locks = await this.locksUnder('file', id);
+      if (locks.length) throw new ConflictException({ code: 'locked-versions', locks: locks.map(lockDto) });
+    }
     await this.db.tx(async (c) => {
       const touched = await this.markTrashed(c, kind, id, u.id);
       for (const t of touched) {
@@ -619,6 +642,8 @@ export class Items {
     const owner = (item.row as { owner_id: string | null }).owner_id;
     if (!(await this.rights.isAdmin(u.id)) && owner !== u.id)
       throw new ForbiddenException('only the owner or an admin');
+    const locks = await this.locksUnder(item.kind, id);
+    if (locks.length) throw new ConflictException({ code: 'locked-versions', locks: locks.map(lockDto) });
     await this.purgeRoots([{ kind: item.kind, id }], u.id);
   }
 
@@ -630,8 +655,10 @@ export class Items {
     );
   }
 
+  /** Erases trashed roots for good. A root with a version lock under it stays in the trash, whoever asks. */
   async purgeRoots(roots: Array<{ kind: ItemKind; id: string }>, actor: string) {
     for (const r of roots) {
+      if ((await this.locksUnder(r.kind, r.id)).length) continue;
       const tuples = await this.db.tx((c) => this.deleteForGood(c, r.kind, r.id, actor));
       await this.rights.delete(tuples);
     }
@@ -660,7 +687,7 @@ export class Items {
         item_kind: ItemKind;
         subject_kind: 'user' | 'team';
         subject_id: string;
-        role: 'reader' | 'editor' | 'owner';
+        role: Role;
       }>('SELECT item_id, item_kind, subject_kind, subject_id, role FROM shares WHERE item_id = ANY($1)', [
         allIds,
       ])
@@ -830,8 +857,15 @@ export class Items {
   /** Items that are viewable only because somebody shared them with the caller or one of their teams. */
   async sharedWithMe(u: AuthUser) {
     const teams = await this.rights.teamsOf(u.id);
-    const { rows } = await this.db.query<{ item_id: string; space_id: string }>(
-      `SELECT s.item_id, COALESCE(f.space_id, d.space_id) AS space_id
+    const { rows } = await this.db.query<{
+      item_id: string;
+      space_id: string;
+      role: Role;
+      shared_by: string;
+      created_at: Date;
+    }>(
+      `SELECT s.item_id, COALESCE(f.space_id, d.space_id) AS space_id, s.role, s.created_at,
+              COALESCE(s.shared_by, f.owner_id, d.owner_id, 'system') AS shared_by
        FROM shares s LEFT JOIN files f ON f.id = s.item_id LEFT JOIN folders d ON d.id = s.item_id
        WHERE ((s.subject_kind = 'user' AND s.subject_id = $1) OR (s.subject_kind = 'team' AND s.subject_id = ANY($2)))
          AND COALESCE(f.owner_id, d.owner_id) IS DISTINCT FROM $1
@@ -839,7 +873,25 @@ export class Items {
       [u.id, teams],
     );
     const mySpaces = new Set((await this.listSpaces(u)).map((s) => s.id));
-    const ids = [...new Set(rows.filter((r) => !mySpaces.has(r.space_id)).map((r) => r.item_id))];
-    return this.itemsByIds(u, ids);
+    // An item shared twice (with the person and with their team) shows the higher level.
+    const shares = new Map<string, (typeof rows)[number]>();
+    for (const r of rows) {
+      const seen = shares.get(r.item_id);
+      if (!mySpaces.has(r.space_id) && (!seen || ROLE_RANK[r.role] > ROLE_RANK[seen.role]))
+        shares.set(r.item_id, r);
+    }
+    const found = await this.itemsByIds(
+      u,
+      [...new Set(rows.map((r) => r.item_id))].filter((id) => shares.has(id)),
+    );
+    return found.map((item) => {
+      const s = shares.get((item.file ?? item.folder)?.id as string) as (typeof rows)[number];
+      return {
+        ...item,
+        share: { sharedBy: s.shared_by, sharedAt: s.created_at.toISOString(), role: s.role },
+      };
+    });
   }
 }
+
+const ROLE_RANK: Record<Role, number> = { reader: 0, commenter: 1, editor: 2, owner: 3 };

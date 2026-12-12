@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router';
 import { useDrive } from './api';
 import { ACTIONS, bytes, dateTime, kindOf } from './format';
 import { ShareDialog } from './share';
-import type { Activity, DriveFile, Folder, Share, Version } from './types';
+import type { Activity, DriveFile, FileLock, Folder, Share, Version } from './types';
 
 /** The preview: the browser cannot send the token itself, so the bytes come through a blob URL. */
 function Preview({ file }: { file: DriveFile }) {
@@ -95,6 +95,10 @@ export function FilePage() {
     queryKey: ['drive', 'versions', id],
     queryFn: () => drive.get<Version[]>(`/api/files/${id}/versions`),
   });
+  const locks = useQuery({
+    queryKey: ['drive', 'locks', id],
+    queryFn: () => drive.get<FileLock[]>(`/api/files/${id}/locks`),
+  });
   const shares = useQuery({
     queryKey: ['drive', 'shares', id],
     queryFn: () => drive.get<Share[]>(`/api/files/${id}/shares`),
@@ -139,11 +143,20 @@ export function FilePage() {
   const f = file.data;
   if (!f) return <p className="tk-muted">Chargement…</p>;
   const docs = isEnabled('docs') ? apps.find((a) => a.id === 'docs') : undefined;
+  // A lock with readOnly refuses every new version, so restoring one (which makes a new version) is refused too.
+  const frozen = (locks.data ?? []).some((l) => l.readOnly);
   const inline = (v: Version) => (
     <li key={v.version} className="drv-version">
       <strong>Version {v.version}</strong>{' '}
       {v.version === f.version && <span className="tk-badge">Actuelle</span>}
       {v.label && <span className="tk-badge">Nommée : « {v.label} »</span>}
+      {(locks.data ?? [])
+        .filter((l) => l.version === v.version)
+        .map((l) => (
+          <span key={l.id} className="tk-badge" title="Cette version ne sera jamais supprimée.">
+            {l.reason === 'signed-evidence' ? 'Figée : document signé' : 'Figée : signature en cours'}
+          </span>
+        ))}
       <div className="tk-muted">
         {nameOf(v.createdBy)} · {dateTime(v.createdAt)} · {bytes(v.size)}
       </div>
@@ -157,7 +170,7 @@ export function FilePage() {
       >
         Nommer
       </button>
-      {v.version !== f.version && (
+      {v.version !== f.version && !frozen && (
         <button
           type="button"
           className="tk-btn tk-btn--ghost tk-btn--small"
@@ -317,7 +330,8 @@ export function FilePage() {
               {(versions.data ?? []).map(inline)}
             </ul>
             <p className="tk-muted">
-              {versions.data?.length ?? 0} version(s) conservée(s). Une version nommée n'expire pas.
+              {versions.data?.length ?? 0} version(s) conservée(s). Une version nommée ou figée n'expire pas.
+              {frozen && " Une signature protège ce fichier : il n'accepte aucune nouvelle version."}
             </p>
           </section>
           <section aria-labelledby="activity-title">

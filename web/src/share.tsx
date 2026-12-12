@@ -5,7 +5,12 @@ import { useDrive } from './api';
 import { date } from './format';
 import type { Link, Share } from './types';
 
-const ROLES = { reader: 'Lecteur', editor: 'Éditeur', owner: 'Propriétaire' } as const;
+const ROLES = {
+  reader: 'Lecteur',
+  commenter: 'Commentateur',
+  editor: 'Éditeur',
+  owner: 'Propriétaire',
+} as const;
 
 /**
  * The Share window: people, teams and groups (OpenFGA shares, inherited ones listed read-only), and the
@@ -30,7 +35,7 @@ export function ShareDialog({
   const base = `/api/${kind === 'file' ? 'files' : 'folders'}/${id}`;
   const ref = useRef<HTMLDivElement>(null);
   const [who, setWho] = useState('');
-  const [role, setRole] = useState<'reader' | 'editor'>('reader');
+  const [role, setRole] = useState<'reader' | 'commenter' | 'editor'>('reader');
   const [days, setDays] = useState('30');
   const [password, setPassword] = useState('');
   const [allowDownload, setAllowDownload] = useState(true);
@@ -72,7 +77,7 @@ export function ShareDialog({
     onError: fail,
   });
   const change = useMutation({
-    mutationFn: (s: { share: Share; role: 'reader' | 'editor' }) =>
+    mutationFn: (s: { share: Share; role: 'reader' | 'commenter' | 'editor' }) =>
       drive.post(
         `${base}/shares`,
         s.share.kind === 'user' ? { userId: s.share.id, role: s.role } : { teamId: s.share.id, role: s.role },
@@ -146,9 +151,10 @@ export function ShareDialog({
             id="share-role"
             className="tk-input"
             value={role}
-            onChange={(e) => setRole(e.target.value as 'reader' | 'editor')}
+            onChange={(e) => setRole(e.target.value as 'reader' | 'commenter' | 'editor')}
           >
             <option value="reader">Lecteur</option>
+            <option value="commenter">Commentateur</option>
             <option value="editor">Éditeur</option>
           </select>
           <button type="submit" className="tk-btn tk-btn--primary">
@@ -193,10 +199,11 @@ export function ShareDialog({
                       aria-label={`Rôle de ${nameOf(s.id)}`}
                       value={s.role}
                       onChange={(e) =>
-                        change.mutate({ share: s, role: e.target.value as 'reader' | 'editor' })
+                        change.mutate({ share: s, role: e.target.value as 'reader' | 'commenter' | 'editor' })
                       }
                     >
                       <option value="reader">Lecteur</option>
+                      <option value="commenter">Commentateur</option>
                       <option value="editor">Éditeur</option>
                     </select>
                     <button
