@@ -41,7 +41,7 @@ Needs Node 22.22+ (or 24), Docker, and a checkout of [tunako-app/platform](https
 docker compose --env-file .env.dev -f compose.dev.yaml up -d --wait
 
 # 3. Drive
-npm install --install-links   # copies the local @tunako/* packages instead of linking them (one copy of NestJS)
+npm install
 npm run build
 npm start                     # http://localhost:5103 (API under /api, SPA at /)
 npm test                      # integration tests against the services above
