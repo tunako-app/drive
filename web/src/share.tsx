@@ -190,7 +190,7 @@ export function ShareDialog({
                   <>
                     <select
                       className="tk-input"
-                      aria-label={`Rôle de ${s.id}`}
+                      aria-label={`Rôle de ${nameOf(s.id)}`}
                       value={s.role}
                       onChange={(e) =>
                         change.mutate({ share: s, role: e.target.value as 'reader' | 'editor' })

@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { Navigate } from 'react-router';
 import { useDrive } from './api';
 import { bytes, dateTime } from './format';
-import { useIsAdmin } from './shell';
+import { useAdmin } from './shell';
 import type { DriveFile, Link, Settings, Usage } from './types';
 
 const GB = 1024 ** 3;
@@ -222,6 +222,7 @@ function SettingsForm() {
 }
 
 function Links() {
+  const { nameOf } = useDirectory();
   const drive = useDrive();
   const qc = useQueryClient();
   const { data } = useQuery({
@@ -241,7 +242,7 @@ function Links() {
         <ul className="tk-list">
           {(data ?? []).map((l) => (
             <li key={l.id} className="drv-link">
-              {l.targetUrn} · créé par {l.createdBy}
+              {l.targetUrn} · créé par {nameOf(l.createdBy)}
               <button
                 type="button"
                 className="tk-btn tk-btn--small tk-btn--primary"
@@ -265,6 +266,7 @@ function Links() {
 }
 
 function Quarantine() {
+  const { nameOf } = useDirectory();
   const drive = useDrive();
   const qc = useQueryClient();
   const { data } = useQuery({
@@ -291,7 +293,7 @@ function Quarantine() {
         <ul className="tk-list">
           {(data ?? []).map((f) => (
             <li key={f.id} className="drv-link">
-              {f.name} · {f.ownerId}
+              {f.name} · {nameOf(f.ownerId)}
               <button type="button" className="tk-btn tk-btn--small" onClick={() => release.mutate(f)}>
                 Libérer après vérification
               </button>
@@ -359,7 +361,7 @@ function Backups() {
 
 /** Administration: space, settings, external links to approve, quarantine, backups. Migration is planned (V2). */
 export function Admin() {
-  const admin = useIsAdmin();
+  const admin = useAdmin();
   const known = useQuery({ queryKey: ['drive', 'is-admin'], queryFn: () => true, enabled: false });
   if (!admin && known.isFetched) return <Navigate to="/" replace />;
   return (

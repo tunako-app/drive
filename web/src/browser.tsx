@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type DragEvent, type FormEvent, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { AppMark, useDirectory } from '@tunako/react';
+import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useDrive } from './api';
 import { bytes, date, kindOf } from './format';
 import { ShareDialog } from './share';
@@ -36,6 +37,7 @@ export function ItemList({
   onOpenFolder?: (id: string) => void;
 }) {
   const drive = useDrive();
+  const { nameOf } = useDirectory();
   const qc = useQueryClient();
   const tree = useQuery({
     queryKey: ['drive', 'tree'],
@@ -191,7 +193,10 @@ export function ItemList({
       )}
 
       {visible.length === 0 ? (
-        <p className="tk-muted drv-empty">{empty}</p>
+        <div className="drv-empty">
+          <AppMark app="drive" variant="icon" size={48} />
+          <p className="tk-muted">{empty}</p>
+        </div>
       ) : (
         <table className={`drv-table${view === 'grid' ? ' drv-table--grid' : ''}`} data-testid="items">
           <thead>
@@ -242,7 +247,13 @@ export function ItemList({
                     ))}
                 </td>
                 <td>{r.kind === 'folder' ? 'Dossier' : kindOf(r.file.mimeType, r.file.name)}</td>
-                <td>{r.kind === 'folder' ? (r.folder.ownerId ?? 'Équipe') : r.file.ownerId}</td>
+                <td>
+                  {r.kind === 'folder'
+                    ? r.folder.ownerId
+                      ? nameOf(r.folder.ownerId)
+                      : 'Équipe'
+                    : nameOf(r.file.ownerId)}
+                </td>
                 <td>{r.kind === 'file' ? date(r.file.updatedAt) : ''}</td>
                 <td>{r.kind === 'file' ? bytes(r.file.size) : ''}</td>
                 <td className="drv-actions">
@@ -293,12 +304,22 @@ export function Browser() {
   const [over, setOver] = useState(false);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
+  const [params, setParams] = useSearchParams();
 
   const spaces = useQuery({
     queryKey: ['drive', 'spaces'],
     queryFn: () => drive.get<Folder[]>('/api/spaces'),
   });
   const folderId = id ?? spaces.data?.[0]?.id;
+
+  // The "Nouveau" menu of the Tunako bar asks for an action through `?new=`.
+  const wanted = params.get('new');
+  useEffect(() => {
+    if (!wanted || !folderId) return;
+    if (wanted === 'folder') setNaming(true);
+    if (wanted === 'upload') fileInput.current?.click();
+    setParams({}, { replace: true });
+  }, [wanted, folderId, setParams]);
   const tree = useQuery({
     queryKey: ['drive', 'tree'],
     queryFn: () => drive.get<FolderNode[]>('/api/folders/tree'),

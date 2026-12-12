@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
   root,
-  publicDir: false,
+  publicDir: 'public', // favicon.svg, copied from @tunako/ui by `npm run icon`
   plugins: [react()],
   resolve: { dedupe: ['react', 'react-dom', '@tanstack/react-query'] },
   build: { outDir: 'dist', emptyOutDir: true },

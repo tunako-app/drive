@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Discussion, LinksPanel, useApps, useDirectory } from '@tunako/react';
+import { AppMark, Discussion, LinksPanel, useApps, useDirectory } from '@tunako/react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useDrive } from './api';
@@ -212,7 +212,7 @@ export function FilePage() {
           </button>
           {docs && (
             <a className="tk-btn" href={`${docs.url}/r/${f.urn}`}>
-              Ouvrir dans Docs
+              <AppMark app="docs" size={16} /> Ouvrir dans Docs
             </a>
           )}
           <button type="button" className="tk-btn tk-btn--primary" onClick={() => setSharing(true)}>

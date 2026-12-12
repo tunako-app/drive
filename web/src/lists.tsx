@@ -4,7 +4,7 @@ import { Link, Navigate, useParams, useSearchParams } from 'react-router';
 import { useDrive } from './api';
 import { ItemList, itemsToRows } from './browser';
 import { bytes, dateTime, kindOf } from './format';
-import { useIsAdmin } from './shell';
+import { useAdmin } from './shell';
 import type { DriveFile, Hit, Item, TrashItem } from './types';
 
 const fold = (s: string) =>
@@ -74,7 +74,7 @@ export function Recents() {
 export function Trash() {
   const drive = useDrive();
   const qc = useQueryClient();
-  const admin = useIsAdmin();
+  const admin = useAdmin();
   const { nameOf } = useDirectory();
   const scope = admin ? 'all' : 'mine';
   const { data } = useQuery({

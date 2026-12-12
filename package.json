@@ -12,12 +12,14 @@
     "node": ">=22.22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsc -p web/tsconfig.json && vite build --config web/vite.config.mts",
+    "icon": "mkdir -p web/public && cp node_modules/@tunako/ui/dist/marks/drive-icon.svg web/public/favicon.svg",
+    "build": "npm run icon && tsc -p tsconfig.build.json && tsc -p web/tsconfig.json && vite build --config web/vite.config.mts",
     "build:server": "tsc -p tsconfig.build.json",
-    "dev:web": "vite --config web/vite.config.mts",
+    "dev:web": "npm run icon && vite --config web/vite.config.mts",
     "dev:env": "node dev/env.mjs",
     "start": "node --env-file-if-exists=.env.dev dist/main.js",
     "test": "vitest run",
+    "check:browser": "node test/browser/sso.mjs",
     "lint": "biome ci ."
   },
   "dependencies": {
@@ -51,6 +53,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "jose": "^6.3.1",
+    "playwright-core": "^1.66.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^7.0.0",

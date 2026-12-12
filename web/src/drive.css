@@ -13,6 +13,9 @@
 }
 .drv-appbar__name {
   font-size: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   padding-inline-end: var(--space-2);
   border-inline-end: 3px solid var(--family);
 }
@@ -21,8 +24,7 @@
   gap: var(--space-1);
   flex-wrap: wrap;
 }
-.drv-appbar__nav a,
-.drv-tabs a {
+.drv-appbar__nav a {
   padding: 4px 10px;
   border-radius: var(--radius-control);
   color: var(--ink-2);
@@ -30,12 +32,10 @@
   font-weight: 500;
   border-bottom: 2px solid transparent;
 }
-.drv-appbar__nav a:hover,
-.drv-tabs a:hover {
+.drv-appbar__nav a:hover {
   background: var(--sunken);
 }
-.drv-appbar__nav a.active,
-.drv-tabs a.active {
+.drv-appbar__nav a.active {
   color: var(--foreground);
   border-bottom-color: var(--family, var(--algue));
 }
@@ -415,17 +415,24 @@
   gap: var(--space-2);
 }
 .drv-uploads {
+  /* A strip docked along the bottom, full width: the page keeps room for it (see .drv-main below),
+     so no row button is ever hidden behind it. */
   position: fixed;
-  inset-inline-end: var(--space-4);
-  bottom: var(--space-4);
-  width: 360px;
-  max-height: 70vh;
+  inset-inline: 0;
+  bottom: 0;
+  max-height: 260px;
   overflow: auto;
   background: var(--raised);
-  border-radius: var(--radius-panel);
+  border-top: 1px solid var(--border);
   box-shadow: var(--elev-pop);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-4);
   z-index: 40;
+}
+.drv:has(.drv-uploads) .drv-main {
+  padding-bottom: 64px;
+}
+.drv:has(.drv-uploads--open) .drv-main {
+  padding-bottom: 280px;
 }
 .drv-uploads header {
   display: flex;
@@ -450,6 +457,9 @@
 .drv-sync__states {
   flex-direction: row;
   flex-wrap: wrap;
+}
+.drv:has(.drv-syncbtn) .drv-main {
+  padding-bottom: 64px;
 }
 .drv-syncbtn {
   position: fixed;
@@ -493,10 +503,6 @@
 .drv-public {
   text-align: start;
 }
-.drv-tabs {
-  display: none;
-}
-
 @media (max-width: 860px) {
   .drv-body {
     grid-template-columns: 1fr;
@@ -504,8 +510,13 @@
   .drv-side {
     display: none;
   }
+  /* The kit's bottom tab bar owns the phone's bottom edge: Drive's sections scroll in the header. */
   .drv-appbar__nav {
-    display: none;
+    order: 3;
+    flex-basis: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+    flex-wrap: nowrap;
   }
   .drv-main {
     padding: var(--space-3);
@@ -522,23 +533,20 @@
     display: none;
   }
   .drv-uploads {
-    inset-inline: var(--space-2);
-    width: auto;
-    bottom: 64px;
+    bottom: 56px;
+    max-height: 200px;
+  }
+  .drv:has(.drv-uploads) .drv-main {
+    padding-bottom: 72px;
+  }
+  .drv:has(.drv-uploads--open) .drv-main {
+    padding-bottom: 280px;
+  }
+  .drv:has(.drv-syncbtn) .drv-main {
+    padding-bottom: 72px;
   }
   .drv-syncbtn {
     display: none;
-  }
-  .drv-tabs {
-    display: flex;
-    position: fixed;
-    inset-inline: 0;
-    bottom: 0;
-    background: var(--card);
-    border-top: 1px solid var(--border);
-    justify-content: space-around;
-    padding: var(--space-2);
-    z-index: 30;
   }
   .drv-head h1 {
     font-size: 22px;

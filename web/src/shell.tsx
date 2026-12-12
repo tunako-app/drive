@@ -1,22 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { TunakoBar, useUser } from '@tunako/react';
+import { AppMark, type CreateAction, TunakoBar, useIsAdmin, useUser } from '@tunako/react';
 import { type FormEvent, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useDrive } from './api';
 import { bytes } from './format';
 import type { FolderNode, Usage } from './types';
 import { UploadPanel } from './upload-panel';
 
-/** Is the caller an admin? The quarantine list answers 200 to admins and 403 to everybody else. */
-export function useIsAdmin(): boolean {
+/** Is the caller an admin? The ID token's role, else the quarantine list: 200 for admins, 403 for the rest. */
+export function useAdmin(): boolean {
   const drive = useDrive();
-  const { data } = useQuery({
-    queryKey: ['drive', 'is-admin'],
-    staleTime: 5 * 60_000,
-    queryFn: async () => (await drive.request('/api/quarantine')).ok,
-  });
-  return data === true;
+  return useIsAdmin(async () => (await drive.request('/api/quarantine')).ok);
 }
+
+/** Where Home and ID serve the pages the bar links to (their own routes, not the kit's defaults). */
+const BAR_PATHS = { notifications: '/preferences', profile: '/account/profile' };
 
 const SPACE_LABEL = {
   personal: 'Mon Drive',
@@ -96,7 +94,10 @@ function AppBar({ admin }: { admin: boolean }) {
   };
   return (
     <div className="drv-appbar tk-family-create">
-      <strong className="drv-appbar__name">Drive</strong>
+      <strong className="drv-appbar__name">
+        <AppMark app="drive" size={22} />
+        Drive
+      </strong>
       <nav className="drv-appbar__nav" aria-label="Sections de Drive">
         <NavLink to="/" end>
           Fichiers
@@ -126,11 +127,21 @@ function AppBar({ admin }: { admin: boolean }) {
 
 /** The Tunako bar, Drive's own bar, the folder tree and the page. */
 export function Shell() {
-  const admin = useIsAdmin();
+  const admin = useAdmin();
   const user = useUser();
+  const drive = useDrive();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const here = pathname === '/' || pathname.startsWith('/f/') ? pathname : '/';
+  const probe = async () => (await drive.request('/api/quarantine')).ok;
+  // The browser page opens the folder form or the file picker when it sees `?new=`.
+  const create: CreateAction[] = [
+    { app: 'drive', label: 'Téléverser des fichiers', onSelect: () => navigate(`${here}?new=upload`) },
+    { app: 'drive', label: 'Nouveau dossier', onSelect: () => navigate(`${here}?new=folder`) },
+  ];
   return (
     <div className="tk-page drv" data-user={user.id}>
-      <TunakoBar />
+      <TunakoBar create={create} paths={BAR_PATHS} isAdminProbe={probe} />
       <AppBar admin={admin} />
       <div className="drv-body">
         <Sidebar />
@@ -138,22 +149,7 @@ export function Shell() {
           <Outlet />
         </main>
       </div>
-      <TabBar />
       <UploadPanel />
     </div>
-  );
-}
-
-/** The mobile navigation: the four tabs of the mobile mockup. */
-function TabBar() {
-  return (
-    <nav className="drv-tabs" aria-label="Navigation mobile">
-      <NavLink to="/" end>
-        Mon Drive
-      </NavLink>
-      <NavLink to="/shared">Partagés</NavLink>
-      <NavLink to="/recents">Récents</NavLink>
-      <NavLink to="/favorites">Favoris</NavLink>
-    </nav>
   );
 }

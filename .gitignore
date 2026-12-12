@@ -5,3 +5,4 @@ web/dist
 .env
 .env.dev
 dev/s3.generated.json
+web/public/

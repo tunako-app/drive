@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { bytes } from './format';
 import { useUploads } from './uploads';
 
@@ -11,6 +11,14 @@ export function UploadPanel() {
   const [open, setOpen] = useState(true);
   const [sync, setSync] = useState(false);
   const running = items.filter((i) => i.state === 'uploading').length;
+  const failed = items.some((i) => i.state === 'error');
+
+  // Docked, never in the way: opens when an upload starts, folds by itself when all are done
+  // (and stays open when one failed, so the reason is read).
+  useEffect(() => {
+    if (running > 0) setOpen(true);
+    else if (!failed) setOpen(false);
+  }, [running, failed]);
   if (items.length === 0 && !sync) {
     return (
       <button type="button" className="tk-btn tk-btn--small drv-syncbtn" onClick={() => setSync(true)}>
@@ -19,7 +27,10 @@ export function UploadPanel() {
     );
   }
   return (
-    <aside className="drv-uploads" aria-label="Envois et synchronisation">
+    <aside
+      className={`drv-uploads${open ? ' drv-uploads--open' : ''}`}
+      aria-label="Envois et synchronisation"
+    >
       <header>
         <strong>{running > 0 ? `${running} envoi(s) en cours` : 'Envois'}</strong>
         <button
