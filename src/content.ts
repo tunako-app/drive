@@ -149,56 +149,103 @@ export class Content {
     if (st.ocr === 'pending') await this.items.jobs.enqueue('ocr', { fileId }, c);
   }
 
-  /** Adds a version to a file from bytes already in the store. */
-  async commitVersion(actor: string, file: FileRow, inc: Incoming, restoredFrom?: number): Promise<FileRow> {
+  /**
+   * Adds a version to a file from bytes already in the store. With `coalesceSeconds`, a latest version written
+   * by the same person that long ago or less, with no label and no lock, is replaced instead: the autosave of
+   * Docs keeps the history to meaningful versions. Its `created_at` stays, so the window does not slide and a
+   * long editing session still gets a version every `coalesceSeconds`.
+   */
+  async commitVersion(
+    actor: string,
+    file: FileRow,
+    inc: Incoming,
+    restoredFrom?: number,
+    coalesceSeconds = 0,
+  ): Promise<FileRow> {
     const st = await this.statuses(file.mime_type);
     const text = await this.readText(inc.key, file.mime_type);
-    return this.db.tx(async (c) => {
-      const locked = (await c.query<FileRow>('SELECT * FROM files WHERE id = $1 FOR UPDATE', [file.id]))
-        .rows[0];
-      const version = locked.version + 1;
-      await c.query(
-        'INSERT INTO file_versions (file_id, version, size, storage_key, storage_version_id, created_by) VALUES ($1, $2, $3, $4, $5, $6)',
-        [file.id, version, inc.size, inc.key, inc.versionId ?? null, actor],
-      );
-      const { rows } = await c.query<FileRow>(
-        `UPDATE files SET version = $2, size = $3, updated_at = now(), text_content = $4,
-                ocr_status = $5, ocr_text = CASE WHEN $5 = 'pending' THEN NULL ELSE ocr_text END,
-                scan_status = CASE WHEN scan_released THEN scan_status ELSE $6 END
-         WHERE id = $1 RETURNING *`,
-        [file.id, version, inc.size, text, st.ocr, st.scan],
-      );
-      await this.items.outbox.add(
-        c,
-        'app.tunako.drive.file.version.added',
-        this.items.urn('file', file.id),
-        { fileUrn: this.items.urn('file', file.id), version, size: inc.size, name: file.name, refs: [] },
-        actor,
-      );
-      await this.items.log(c, file.id, actor, restoredFrom ? 'version-restored' : 'version-added', {
-        version,
-        ...(restoredFrom ? { restoredFrom } : {}),
+    try {
+      return await this.db.tx(async (c) => {
+        const locked = (await c.query<FileRow>('SELECT * FROM files WHERE id = $1 FOR UPDATE', [file.id]))
+          .rows[0];
+        // Checked again under the row lock: a lock taken while the bytes were uploading still wins.
+        await this.assertNotFrozen(file.id, c);
+        const previous =
+          coalesceSeconds > 0
+            ? (
+                await c.query<{ storage_key: string }>(
+                  `SELECT v.storage_key FROM file_versions v
+                   WHERE v.file_id = $1 AND v.version = $2 AND v.created_by = $3 AND v.label IS NULL
+                     AND v.created_at > now() - make_interval(secs => $4)
+                     AND NOT EXISTS (SELECT 1 FROM file_locks l WHERE l.file_id = v.file_id AND l.version = v.version)`,
+                  [file.id, locked.version, actor, coalesceSeconds],
+                )
+              ).rows[0]
+            : undefined;
+        const version = previous ? locked.version : locked.version + 1;
+        if (previous) {
+          await c.query(
+            'UPDATE file_versions SET size = $3, storage_key = $4, storage_version_id = $5 WHERE file_id = $1 AND version = $2',
+            [file.id, version, inc.size, inc.key, inc.versionId ?? null],
+          );
+          await this.items.jobs.enqueue('purge-objects', { keys: [previous.storage_key] }, c);
+        } else {
+          await c.query(
+            'INSERT INTO file_versions (file_id, version, size, storage_key, storage_version_id, created_by) VALUES ($1, $2, $3, $4, $5, $6)',
+            [file.id, version, inc.size, inc.key, inc.versionId ?? null, actor],
+          );
+        }
+        const { rows } = await c.query<FileRow>(
+          `UPDATE files SET version = $2, size = $3, updated_at = now(), text_content = $4,
+                  ocr_status = $5, ocr_text = CASE WHEN $5 = 'pending' THEN NULL ELSE ocr_text END,
+                  scan_status = CASE WHEN scan_released THEN scan_status ELSE $6 END
+           WHERE id = $1 RETURNING *`,
+          [file.id, version, inc.size, text, st.ocr, st.scan],
+        );
+        if (!previous) {
+          await this.items.outbox.add(
+            c,
+            'app.tunako.drive.file.version.added',
+            this.items.urn('file', file.id),
+            { fileUrn: this.items.urn('file', file.id), version, size: inc.size, name: file.name, refs: [] },
+            actor,
+          );
+          await this.items.log(c, file.id, actor, restoredFrom ? 'version-restored' : 'version-added', {
+            version,
+            ...(restoredFrom ? { restoredFrom } : {}),
+          });
+          await this.prune(c, file.id);
+        }
+        await this.queueProcessing(c, file.id, {
+          scan: rows[0].scan_status === 'pending' ? 'pending' : 'skipped',
+          ocr: st.ocr,
+        });
+        return rows[0];
       });
-      await this.prune(c, file.id);
-      await this.queueProcessing(c, file.id, {
-        scan: rows[0].scan_status === 'pending' ? 'pending' : 'skipped',
-        ocr: st.ocr,
-      });
-      return rows[0];
-    });
+    } catch (err) {
+      // Refused by a lock that came in while the bytes uploaded: nothing points at them.
+      if (err instanceof HttpException && err.getStatus() === 423)
+        await this.storage.remove(inc.key).catch(() => undefined);
+      throw err;
+    }
   }
 
-  /** Drops the versions past the retention settings (never the latest, never in an archived folder). */
+  /**
+   * Drops the versions past the retention settings (never the latest, never in an archived folder, never a
+   * locked version). A locked version does not count toward `versionsMax`: the cap is on the others.
+   */
   async prune(c: PoolClient, fileId?: string): Promise<number> {
     const s = await this.items.settings.get();
     const { rows } = await c.query<{ storage_key: string }>(
       `WITH ranked AS (
          SELECT v.file_id, v.version, v.label, v.created_at,
                 row_number() OVER (PARTITION BY v.file_id ORDER BY v.version DESC) AS rn
-         FROM file_versions v WHERE ($1::uuid IS NULL OR v.file_id = $1)
+         FROM file_versions v
+         WHERE ($1::uuid IS NULL OR v.file_id = $1)
+           AND NOT EXISTS (SELECT 1 FROM file_locks l WHERE l.file_id = v.file_id AND l.version = v.version)
        )
        DELETE FROM file_versions v USING ranked r, files f
-       WHERE v.file_id = r.file_id AND v.version = r.version AND f.id = v.file_id AND r.rn > 1
+       WHERE v.file_id = r.file_id AND v.version = r.version AND f.id = v.file_id AND v.version <> f.version
          AND (r.rn > $2 OR (r.label IS NULL AND r.created_at < now() - make_interval(days => $3)))
          AND NOT EXISTS (
            WITH RECURSIVE up AS (
@@ -211,6 +258,15 @@ export class Content {
     if (rows.length)
       await this.items.jobs.enqueue('purge-objects', { keys: rows.map((r) => r.storage_key) }, c);
     return rows.length;
+  }
+
+  /** 423 while a `readOnly` lock stands on the file (a signature in progress, a signed document). */
+  async assertNotFrozen(
+    fileId: string,
+    c: { query: (text: string, params?: unknown[]) => Promise<{ rows: unknown[] }> } = this.db,
+  ): Promise<void> {
+    const { rows } = await c.query('SELECT 1 FROM file_locks WHERE file_id = $1 AND read_only', [fileId]);
+    if (rows.length) throw new HttpException('the file is locked read only: it takes no new version', 423);
   }
 
   // ---- creating files ----
@@ -260,7 +316,7 @@ export class Content {
   }
 
   /** Streams a multipart upload (new file, or a new version when `fileId` is given) into the store. */
-  async uploadMultipart(u: AuthUser, req: IncomingMessage, fileId?: string) {
+  async uploadMultipart(u: AuthUser, req: IncomingMessage, fileId?: string, coalesceSeconds = 0) {
     const id = await parseUpload(req, async (fields, file) => {
       const max = Math.min(await this.maxBytes(), SINGLE_UPLOAD_MAX);
       const name = (fields.name || file.filename || 'file').trim();
@@ -268,9 +324,10 @@ export class Content {
         const row = await this.items.file(fileId);
         await this.items.rights.require(u, 'edit', 'file', fileId);
         await this.items.assertWritable(row.folder_id);
+        await this.assertNotFrozen(fileId);
         const inc = await this.store(file.stream, max, name, file.mime);
         await this.assertQuotaAfter(u.id, row.space_id, inc);
-        return (await this.commitVersion(u.id, row, inc)).id;
+        return (await this.commitVersion(u.id, row, inc, undefined, coalesceSeconds)).id;
       }
       const folderId = fields.folderId || (await this.personalSpaceId(u.id));
       const folder = await this.folderForNewFile(u, u.id, folderId, name);
@@ -381,6 +438,7 @@ export class Content {
     await this.items.rights.require(u, 'edit', 'file', id);
     await this.items.assertWritable(row.folder_id);
     this.blockIfQuarantined(row);
+    await this.assertNotFrozen(id);
     const old = await this.version(id, version);
     await this.assertQuota(row.owner_id, { id: row.space_id, space_kind: null }, Number(old.size));
     const key = newKey();
@@ -409,6 +467,7 @@ export class Content {
       const row = await this.items.file(body.fileId);
       await this.items.rights.require(u, 'edit', 'file', body.fileId);
       await this.items.assertWritable(row.folder_id);
+      await this.assertNotFrozen(body.fileId);
       await this.assertQuota(row.owner_id, { id: row.space_id, space_kind: null }, body.size);
       owner = row.owner_id;
       folderId = undefined;

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -16,17 +17,26 @@ import {
 } from '@nestjs/common';
 import { type AuthUser, CurrentUser, Public } from '@tunako/nest';
 import type { Request, Response } from 'express';
+import { AcceptsActAs, ActingUser, type Actor } from './act-as';
 import { Admin } from './admin';
 import { Backups } from './backups';
 import { Content } from './content';
 import { Items } from './items';
 import { Links, type NewLinkBody } from './links';
-import { type Role } from './model';
+import { type LockBody, Locks } from './locks';
 import type { Settings } from './settings';
 import { type ShareBody, Sharing } from './sharing';
 
 type Q = Record<string, string | undefined>;
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) ? Number(v) : d);
+
+/** `coalesceSeconds`: an integer from 0 to 3600, 0 (the default) always adds a version. */
+const coalesceOf = (v: string | undefined) => {
+  const n = v === undefined ? 0 : Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 3600)
+    throw new BadRequestException('coalesceSeconds must be an integer from 0 to 3600');
+  return n;
+};
 
 /** Everything under /api that needs a signed-in user. Controllers only delegate. */
 @Controller()
@@ -38,6 +48,7 @@ export class DriveController {
     private readonly links: Links,
     private readonly admin: Admin,
     private readonly backups: Backups,
+    private readonly locks: Locks,
   ) {}
 
   // ---- spaces and folders ----
@@ -53,12 +64,14 @@ export class DriveController {
   }
 
   @Get('folders')
-  listFolders(@CurrentUser() u: AuthUser, @Query('parentId') parentId?: string) {
+  @AcceptsActAs()
+  listFolders(@ActingUser() u: Actor, @Query('parentId') parentId?: string) {
     return this.items.listFolders(u, parentId);
   }
 
   @Post('folders')
-  createFolder(@CurrentUser() u: AuthUser, @Body() b: { name: string; parentId: string }) {
+  @AcceptsActAs()
+  createFolder(@ActingUser() u: Actor, @Body() b: { name: string; parentId: string }) {
     return this.items.createFolder(u, b.name ?? '', b.parentId);
   }
 
@@ -159,37 +172,46 @@ export class DriveController {
   // ---- files ----
 
   @Get('files')
-  listFiles(@CurrentUser() u: AuthUser, @Query() q: Q) {
+  @AcceptsActAs()
+  listFiles(@ActingUser() u: Actor, @Query() q: Q) {
     return this.items.listFiles(u, q);
   }
 
   @Post('files')
+  @AcceptsActAs()
   createFile(
-    @CurrentUser() u: AuthUser,
+    @ActingUser() u: Actor,
     @Body() b: { name: string; content: string; mimeType?: string; folderId?: string },
   ) {
     return this.content.createTextFile(u, b);
   }
 
   @Post('files/upload')
-  upload(@CurrentUser() u: AuthUser, @Req() req: Request) {
+  @AcceptsActAs()
+  upload(@ActingUser() u: Actor, @Req() req: Request) {
     return this.content.uploadMultipart(u, req);
   }
 
   @Get('files/:id')
-  getFile(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+  @AcceptsActAs()
+  getFile(@ActingUser() u: Actor, @Param('id') id: string) {
     return this.items.getFile(u, id);
   }
 
   @Patch('files/:id')
-  renameFile(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b: { name: string }) {
+  @AcceptsActAs()
+  renameFile(@ActingUser() u: Actor, @Param('id') id: string, @Body() b: { name: string }) {
     return this.items.renameFile(u, id, b.name ?? '');
   }
 
   @Delete('files/:id')
   @HttpCode(204)
-  async deleteFile(@CurrentUser() u: AuthUser, @Param('id') id: string) {
-    await this.items.trash(u, 'file', id);
+  async deleteFile(
+    @CurrentUser() u: AuthUser,
+    @Param('id') id: string,
+    @Query('confirmLocked') confirmLocked?: string,
+  ) {
+    await this.items.trash(u, 'file', id, confirmLocked === 'true');
   }
 
   @Post('files/:id/restore')
@@ -199,7 +221,8 @@ export class DriveController {
   }
 
   @Post('files/:id/copy')
-  copy(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b: { folderId: string; name?: string }) {
+  @AcceptsActAs()
+  copy(@ActingUser() u: Actor, @Param('id') id: string, @Body() b: { folderId: string; name?: string }) {
     return this.content.copyFile(u, id, b.folderId, b.name);
   }
 
@@ -209,8 +232,9 @@ export class DriveController {
   }
 
   @Get('files/:id/download')
+  @AcceptsActAs()
   downloadFile(
-    @CurrentUser() u: AuthUser,
+    @ActingUser() u: Actor,
     @Param('id') id: string,
     @Headers('range') range: string | undefined,
     @Res() res: Response,
@@ -219,13 +243,20 @@ export class DriveController {
   }
 
   @Get('files/:id/versions')
-  versions(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+  @AcceptsActAs()
+  versions(@ActingUser() u: Actor, @Param('id') id: string) {
     return this.content.listVersions(u, id);
   }
 
   @Post('files/:id/versions')
-  async newVersion(@CurrentUser() u: AuthUser, @Param('id') id: string, @Req() req: Request) {
-    return this.content.uploadMultipart(u, req, id);
+  @AcceptsActAs()
+  async newVersion(
+    @ActingUser() u: Actor,
+    @Param('id') id: string,
+    @Query('coalesceSeconds') coalesce: string | undefined,
+    @Req() req: Request,
+  ) {
+    return this.content.uploadMultipart(u, req, id, coalesceOf(coalesce));
   }
 
   @Patch('files/:id/versions/:version')
@@ -239,8 +270,9 @@ export class DriveController {
   }
 
   @Get('files/:id/versions/:version/download')
+  @AcceptsActAs()
   downloadVersion(
-    @CurrentUser() u: AuthUser,
+    @ActingUser() u: Actor,
     @Param('id') id: string,
     @Param('version', ParseIntPipe) v: number,
     @Headers('range') range: string | undefined,
@@ -257,6 +289,32 @@ export class DriveController {
     @Param('version', ParseIntPipe) v: number,
   ) {
     return this.content.restoreVersion(u, id, v);
+  }
+
+  @Get('files/:id/locks')
+  @AcceptsActAs()
+  fileLocks(@ActingUser() u: Actor, @Param('id') id: string) {
+    return this.locks.list(u, id);
+  }
+
+  @Post('files/:id/locks')
+  @AcceptsActAs()
+  async lockVersion(
+    @ActingUser() u: Actor,
+    @Param('id') id: string,
+    @Body() b: LockBody,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { lock, created } = await this.locks.create(u, id, b);
+    res.status(created ? 201 : 200);
+    return lock;
+  }
+
+  @Delete('files/:id/locks/:lockId')
+  @HttpCode(204)
+  @AcceptsActAs()
+  async unlockVersion(@ActingUser() u: Actor, @Param('id') id: string, @Param('lockId') lockId: string) {
+    await this.locks.release(u, id, lockId);
   }
 
   @Post('files/:id/move')
@@ -391,7 +449,7 @@ export class DriveController {
   approveRequest(
     @CurrentUser() u: AuthUser,
     @Param('id') id: string,
-    @Body() b?: { role?: Exclude<Role, 'owner'> },
+    @Body() b?: { role?: 'reader' | 'editor' },
   ) {
     return this.sharing.approve(u, id, b?.role);
   }

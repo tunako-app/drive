@@ -41,7 +41,7 @@ export interface FolderNode {
 export interface Share {
   kind: 'user' | 'team';
   id: string;
-  role: 'reader' | 'editor' | 'owner';
+  role: 'reader' | 'commenter' | 'editor' | 'owner';
   inheritedFromUrn: string | null;
 }
 export interface Link {
@@ -63,6 +63,15 @@ export interface Version {
   label: string | null;
   createdAt: string;
   createdBy: string;
+}
+/** A version frozen by Sign: a signature in progress, or the signed document and its proof. */
+export interface FileLock {
+  id: string;
+  version: number;
+  holderUrn: string;
+  reason: 'signature-pending' | 'signed-evidence';
+  readOnly: boolean;
+  sha256: string | null;
 }
 export interface Activity {
   id: string;

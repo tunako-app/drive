@@ -1,4 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { ActAsGuard, ViaInterceptor } from './act-as';
 import { Admin, Maintenance } from './admin';
 import { Backups } from './backups';
 import { DRIVE_CONFIG, type DriveConfig, driveConfigFromEnv } from './config';
@@ -8,6 +10,7 @@ import { Items } from './items';
 import { Jobs } from './jobs';
 import { Lifecycle } from './lifecycle';
 import { Links } from './links';
+import { Locks } from './locks';
 import { Rights } from './rights';
 import { SettingsStore } from './settings';
 import { Sharing } from './sharing';
@@ -37,6 +40,9 @@ export class DriveModule {
         Workers,
         Maintenance,
         Lifecycle,
+        Locks,
+        { provide: APP_GUARD, useClass: ActAsGuard },
+        { provide: APP_INTERCEPTOR, useClass: ViaInterceptor },
       ],
       exports: [Items, Content, Jobs, Backups, Maintenance, Lifecycle, Workers, Storage, DRIVE_CONFIG],
     };

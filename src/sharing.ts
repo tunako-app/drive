@@ -24,7 +24,7 @@ interface ShareRow {
   role: Role;
 }
 
-const ROLES: Role[] = ['reader', 'editor', 'owner'];
+const ROLES: Role[] = ['reader', 'commenter', 'editor', 'owner'];
 
 /** Internal shares (users and teams) and access requests. The tuples are the rights; `shares` only lists them. */
 @Injectable()
@@ -76,7 +76,8 @@ export class Sharing {
     const hasTeam = typeof body.teamId === 'string' && body.teamId !== '';
     if (hasUser === hasTeam) throw new BadRequestException('exactly one of userId and teamId is required');
     const role = body.role ?? 'reader';
-    if (!ROLES.includes(role)) throw new BadRequestException('role must be reader, editor or owner');
+    if (!ROLES.includes(role))
+      throw new BadRequestException('role must be reader, commenter, editor or owner');
     if (hasTeam && role === 'owner') throw new BadRequestException('owner is only for a user');
     return {
       subject: hasUser ? ('user' as const) : ('team' as const),
@@ -112,9 +113,10 @@ export class Sharing {
     if (before?.role === role) return;
     await this.db.tx(async (c) => {
       await c.query(
-        `INSERT INTO shares (item_id, item_kind, subject_kind, subject_id, role) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (item_id, subject_kind, subject_id) DO UPDATE SET role = EXCLUDED.role`,
-        [row.id, kind, subject, subjectId, role],
+        `INSERT INTO shares (item_id, item_kind, subject_kind, subject_id, role, shared_by) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (item_id, subject_kind, subject_id)
+         DO UPDATE SET role = EXCLUDED.role, shared_by = EXCLUDED.shared_by, created_at = now()`,
+        [row.id, kind, subject, subjectId, role, actor],
       );
       if (kind === 'file' && subject === 'user') {
         await this.items.outbox.add(

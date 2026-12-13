@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AppMark, useDirectory } from '@tunako/react';
+import { ApiError, AppMark, useDirectory } from '@tunako/react';
 import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useDrive } from './api';
@@ -69,8 +69,20 @@ export function ItemList({
 
   const remove = useMutation({
     mutationFn: async () => {
-      for (const r of chosen)
-        await drive.del(r.kind === 'file' ? `/api/files/${r.file.id}` : `/api/folders/${r.folder.id}`);
+      for (const r of chosen) {
+        if (r.kind === 'folder') {
+          await drive.del(`/api/folders/${r.folder.id}`);
+          continue;
+        }
+        try {
+          await drive.del(`/api/files/${r.file.id}`);
+        } catch (err) {
+          // A signed document is not deleted by mistake: the server asks, the person confirms (C-118).
+          if (!(err instanceof ApiError) || err.status !== 409) throw err;
+          if (!confirm(`« ${r.file.name} » a une preuve de signature. Le supprimer quand même ?`)) continue;
+          await drive.del(`/api/files/${r.file.id}?confirmLocked=true`);
+        }
+      }
     },
     onSuccess: () => {
       setSelected(new Set());
