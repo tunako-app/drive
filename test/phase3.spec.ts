@@ -452,15 +452,27 @@ describe('X-Tunako-Act-As', () => {
     expect((await d.get<Lock[]>('alice', `/api/files/${f.id}/locks`)).body).toEqual([]);
   });
 
-  it('is refused on the operations that do not list it, and never to share or to delete', async () => {
+  it('is refused on the operations that do not list it, and to unshare or to delete; a share only gives read access', async () => {
     const f = await upload('only.txt', 'x');
     const as = ACT_AS;
+    // Sharing is the one write a service account may do for a user, and only read access to a person: the approver of
+    // an expense report reads its receipts, which the employee owns.
+    for (const body of [
+      { userId: 'bob', role: 'editor' },
+      { userId: 'bob', role: 'owner' },
+      { teamId: 't1' },
+    ])
+      expect((await d.call('sign-svc', 'POST', `/api/files/${f.id}/shares`, body, as)).status).toBe(403);
+    expect((await d.get('bob', `/api/files/${f.id}`)).status).toBe(403);
     expect(
-      (await d.call('sign-svc', 'POST', `/api/files/${f.id}/shares`, { userId: 'bob' }, as)).status,
-    ).toBe(403);
+      (await d.call('sign-svc', 'POST', `/api/files/${f.id}/shares`, { userId: 'bob', role: 'reader' }, as))
+        .status,
+    ).toBe(204);
+    expect((await d.get('bob', `/api/files/${f.id}`)).status).toBe(200);
     expect(
       (await d.call('sign-svc', 'DELETE', `/api/files/${f.id}/shares?userId=bob`, undefined, as)).status,
     ).toBe(403);
+    expect((await d.get('bob', `/api/files/${f.id}`)).status).toBe(200); // still shared: only the owner unshares
     expect((await d.call('sign-svc', 'DELETE', `/api/files/${f.id}`, undefined, as)).status).toBe(403);
     expect(
       (await d.call('sign-svc', 'POST', `/api/files/${f.id}/move`, { folderId: space }, as)).status,
@@ -470,7 +482,7 @@ describe('X-Tunako-Act-As', () => {
     expect((await d.get('alice', `/api/files/${f.id}`)).status).toBe(200); // nothing happened
     expect(
       (await d.get<Array<{ id: string }>>('alice', `/api/files/${f.id}/shares`)).body.map((s) => s.id),
-    ).toEqual(['alice']);
+    ).toEqual(['alice', 'bob']); // alice, and bob's read access
   });
 
   it('takes a lock for the sender, who may then not release it', async () => {
