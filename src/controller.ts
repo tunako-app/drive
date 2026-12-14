@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Headers,
   HttpCode,
@@ -330,7 +331,14 @@ export class DriveController {
 
   @Post('files/:id/shares')
   @HttpCode(204)
-  async shareFile(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() b: ShareBody) {
+  @AcceptsActAs()
+  async shareFile(@ActingUser() u: Actor, @Param('id') id: string, @Body() b: ShareBody) {
+    // Acting for a user, a service account only opens a file for reading, to a person (Expenses: the approver of a
+    // report reads its receipts, which the employee owns). Any other share, and every unshare, is the person's own.
+    if (u.via && ((b.role ?? 'reader') !== 'reader' || b.teamId))
+      throw new ForbiddenException(
+        'acting for a user, a service account only shares read access with a person',
+      );
     await this.sharing.share(u, 'file', id, b);
   }
 
