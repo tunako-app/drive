@@ -79,6 +79,12 @@ File bytes live in an S3-compatible store (SeaweedFS in development; the AWS SDK
 
 The backup source is two things together. The **bytes**: the bucket is versioned and Drive never overwrites a key, so a key Drive deletes (emptied trash, pruned version) stays readable as a noncurrent S3 version. The **metadata**: every run writes a JSON snapshot of the tree, versions and shares to `backups/<id>.json` in the same bucket and reports `drive.backup.reported`. Keep noncurrent versions at least as long as the oldest backup you want to restore from (an S3 lifecycle rule on the bucket, outside Drive). `POST /api/backups/{id}/restore` copies the bytes back from the recorded S3 version ids and recreates the rows with the same id when it is free (a new one otherwise), the original owner and the direct shares. It never overwrites.
 
+## Image
+
+Pushing a tag `v*` (for example `git tag v2026.12.1 && git push origin v2026.12.1`) runs `.github/workflows/release.yml`,
+which publishes `ghcr.io/tunako-app/drive:<version>` and `:latest` for `linux/amd64` and `linux/arm64`, with a provenance
+attestation. The image listens on port 5103.
+
 ## How it fits in the suite
 
 - One account for every app, through [Tunako ID](https://github.com/tunako-app/id).
