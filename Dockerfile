@@ -1,7 +1,10 @@
 # Tunako Drive: the Nest server and the built SPA in one image (`docker build -t ghcr.io/tunako-app/drive .`).
 # Behind a TLS-intercepting proxy, trust its CA from outside this file (a throwaway build context with the CA
 # copied in): never bake a proxy or a CA into the committed image.
-FROM node:24-alpine AS build
+# The build stage runs on the builder's own platform, never emulated: under QEMU, `npm ci` for arm64 died with
+# "qemu: uncaught target signal 4 (Illegal instruction)" and the release hung. Its output is platform-free (Drive has
+# no native module in its production dependencies), so only the final stage below is built per platform.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
